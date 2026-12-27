@@ -1,84 +1,119 @@
-# 📊 Health Dashboard Card (V4.9.1)
+# 📊 Health Dashboard Card
 
-[![HACS](https://img.shields.io/badge/HACS-Default-blue.svg)](https://github.com/hacs/integration)
-![Version](https://img.shields.io/github/v/release/xez7082/health-dashboard-card?include_prereleases)
-[![License](https://img.shields.io/github/license/xez7082/health-dashboard-card)](LICENSE)
-[![Maintenance](https://img.shields.io/badge/Maintained%3F-yes-green.svg)](https://github.com/xez7082/health-dashboard-card/graphs/commit-activity)
+[![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Version](https://img.shields.io/github/v/release/xez7082/health-dashboard-card)](https://github.com/xez7082/health-dashboard-card/releases)
+[![Licence](https://img.shields.io/github/license/xez7082/health-dashboard-card)](LICENSE)
 
-Une carte personnalisée et optimisée pour **Home Assistant** dédiée au suivi complet de la santé, de la composition corporelle et du sommeil. Cette version **V4.9.1** apporte une précision accrue (2 décimales) et une gestion fluide des catégories.
+Une carte **Home Assistant** pour suivre la santé, la forme, le sommeil, la nutrition et le poids d'une ou plusieurs personnes.
 
----
+![Vue globale](https://raw.githubusercontent.com/xez7082/health-dashboard-card/main/docs/carte.png)
 
-## 📸 Aperçu du Dashboard
+*Données fictives.*
 
-Visualisez vos données avec un design moderne et épuré.
+## Fonctions
 
-| Vue Globale | Composition Corporelle | Analyse Santé |
-| :---: | :---: | :---: |
-| ![Vue Globale](https://github.com/xez7082/health-dashboard-card/blob/main/health.png?raw=true) | ![Détails Forme](https://github.com/xez7082/health-dashboard-card/blob/main/health1.png?raw=true) | ![Analyse Santé](https://github.com/xez7082/health-dashboard-card/blob/main/health2.png?raw=true) |
+- Autant de profils que nécessaire, avec un bouton par personne.
+- Capteurs rangés automatiquement par section.
+- Suivi du poids vers un objectif, en perte comme en prise de poids.
+- Un appui sur une valeur ouvre son historique.
+- Éditeur visuel avec choix des capteurs, des icônes et des couleurs dans des listes.
+- Textes de 12 px au minimum, fort contraste, zones tactiles de 48 px.
+- S'adapte au téléphone, à la tablette et à l'ordinateur.
 
----
+## Installation
 
-## 🛠️ Configuration des Indicateurs
+### Avec HACS
 
-Guide des icônes **MDI** et des couleurs recommandées par catégorie.
+1. HACS → menu ⋮ → **Dépôts personnalisés**.
+2. Ajoutez `https://github.com/xez7082/health-dashboard-card`, type **Tableau de bord**.
+3. Installez **Health Dashboard Card**, puis rechargez la page.
 
-### 🏃 Catégorie : `forme`
-| Indicateur | Icône MDI | Unité | Couleur |
-| :--- | :--- | :--- | :--- |
-| **Poids** | `mdi:scale-bathroom` | `kg` | `#f1f5f9` |
-| **IMC** | `mdi:human-male-height-variant` | `idx` | `#38bdf8` |
-| **Calories Actives** | `mdi:fire` | `kcal` | `#f59e0b` |
-| **Masse Musculaire** | `mdi:arm-flex` | `kg` | `#22c55e` |
-| **Masse Maigre** | `mdi:dumbbell` | `kg` | `#10b981` |
-| **Taux de Graisse** | `mdi:chart-pie` | `%` | `#fbbf24` |
-| **Perte de Poids** | `mdi:trending-down` | `kg` | `#22c55e` |
-| **Corpulence** | `mdi:human-male-height` | `-` | `#f1f5f9` |
+### À la main
 
-### 🩺 Catégorie : `sante`
-| Indicateur | Icône MDI | Unité | Couleur |
-| :--- | :--- | :--- | :--- |
-| **Masse Osseuse** | `mdi:bone` | `kg` | `#e2e8f0` |
-| **Hydratation** | `mdi:water` | `%` | `#06b6d4` |
-| **Graisse Viscérale** | `mdi:target` | `idx` | `#be123c` |
+1. Copiez `health-dashboard-card.js` dans `/config/www/`.
+2. Paramètres → Tableaux de bord → ⋮ → Ressources : ajoutez `/local/health-dashboard-card.js`, type **Module JavaScript**.
 
-### 😴 Catégorie : `sommeil`
-| Indicateur | Icône MDI | Unité | Couleur |
-| :--- | :--- | :--- | :--- |
-| **Score Sommeil** | `mdi:star-face` | `/100` | `#818cf8` |
-| **Sommeil Profond** | `mdi:weather-night` | `h` | `#6366f1` |
-| **Sommeil Léger** | `mdi:weather-partly-cloudy` | `h` | `#a5b4fc` |
+## Configuration
 
----
+Ajoutez la carte depuis le tableau de bord : tout se règle dans l'éditeur visuel.
 
-## 🚀 Caractéristiques Techniques
+![Éditeur](https://raw.githubusercontent.com/xez7082/health-dashboard-card/main/docs/editeur.png)
 
-* **Précision Chirurgicale** : Utilise la fonction locale `toLocaleString` pour forcer l'affichage à **2 décimales** (ex: `22,45`), idéal pour le suivi médical.
-* **Design Dynamique** : Paramétrage précis via `x`, `y` (position) et `w`, `h` (taille) pour chaque bloc d'entité.
-* **Intelligence des Données** : Supporte nativement les capteurs numériques et les capteurs de texte (ex: "Normal", "Athlétique").
-* **Groupement Automatique** : Les entités sont injectées dans les conteneurs HTML correspondants à leur `category`.
+En YAML :
 
----
-
-## 🎨 Personnalisation du Style (CSS)
-
-La carte utilise des variables CSS standard de Home Assistant. Vous pouvez surcharger le style via `card_mod`.
-
-| Variable | Description | Valeur par défaut |
-| :--- | :--- | :--- |
-| `--card-background-color` | Fond de la carte | `var(--ha-card-background)` |
-| `--primary-text-color` | Couleur des titres | `var(--primary-text-color)` |
-| `--accent-color` | Bordures et accents | `#38bdf8` |
-
-**Exemple card_mod :**
 ```yaml
-card_mod:
-  style: |
-    ha-card {
-      border-radius: 20px;
-      box-shadow: 0px 4px 15px rgba(0,0,0,0.3);
-    }
-    .entity-box:hover {
-      transform: scale(1.05);
-      transition: 0.2s;
-    }
+type: custom:health-dashboard-card
+height: calc(100vh - 56px)   # facultatif
+people:
+  - name: Jean
+    image: /local/jean.jpg
+    weight_entity: sensor.jean_poids
+    start: 92
+    ideal: 80
+    sensors:
+      - entity: sensor.jean_pas
+        name: Pas
+        icon: mdi:walk
+        cat: forme
+      - entity: sensor.jean_sommeil_profond
+        name: Sommeil profond
+        icon: mdi:weather-night
+        cat: sommeil
+        decimals: 1
+```
+
+Un exemple complet se trouve dans [example-config.yaml](example-config.yaml). Pour saisir vos mesures à la main, voyez [sensors-config.yaml](sensors-config.yaml).
+
+### Options de la carte
+
+| Option | Rôle | Par défaut |
+| :--- | :--- | :--- |
+| `people` | Liste des profils | obligatoire |
+| `current_person_idx` | Profil affiché à l'ouverture (0 = premier) | `0` |
+| `title` | Sous-titre | `Tableau de bord santé` |
+| `height` | Hauteur fixe : `500` ou `calc(100vh - 56px)` | automatique |
+
+Avec `height`, le contenu se resserre pour tenir sans défilement. S'il y a trop de capteurs pour rester lisible, la carte s'agrandit au lieu de couper le contenu.
+
+### Options d'un profil
+
+| Option | Rôle |
+| :--- | :--- |
+| `name` | Nom affiché |
+| `image` | Adresse de la photo |
+| `weight_entity` | Capteur de poids (sans lui, le bloc poids est masqué) |
+| `start` / `ideal` | Poids de départ et objectif |
+| `sensors` | Liste des capteurs |
+
+### Options d'un capteur
+
+| Option | Rôle | Par défaut |
+| :--- | :--- | :--- |
+| `entity` | Entité Home Assistant | obligatoire |
+| `name` | Nom affiché | nom de l'entité |
+| `cat` | `forme`, `sommeil`, `sante`, `nutrition` ou un nom libre | `forme` |
+| `unit` | Unité | celle de l'entité |
+| `decimals` | Nombre de décimales | 2 au maximum |
+| `icon` | Icône `mdi:…` ou emoji | celle de l'entité |
+| `col` | Couleur de l'icône et du cadre | celle de la section |
+
+## Couleurs
+
+Variables à définir dans votre thème ou avec `card_mod` :
+
+| Variable | Rôle | Par défaut |
+| :--- | :--- | :--- |
+| `--hdc-background` | Fond | `#0d1321` |
+| `--hdc-accent` | Couleur principale | `#22d3ee` |
+| `--hdc-text` | Texte | `#f8fafc` |
+| `--hdc-muted` | Texte secondaire | `#cbd5e1` |
+
+## Venir d'une ancienne version
+
+Les configurations des versions 1 à 6 sont reconnues et converties automatiquement. Les réglages de position et de taille (`x`, `y_off`, `w`, `h`, `fs_*`) sont ignorés, car le placement est automatique.
+
+La carte n'a plus une hauteur fixe de 500 px. Pour la retrouver, ajoutez `height: 500`.
+
+## Licence
+
+[MIT](LICENSE)

@@ -1,87 +1,99 @@
-# Exemple de configuration pour Health Dashboard Card
-# Copiez ce code dans votre dashboard Lovelace (mode YAML)
+# Exemple de configuration de Health Dashboard Card
+# À coller dans une carte « Manuel » du tableau de bord.
+# Ces entités sont celles de sensors-config.yaml : remplacez-les par les vôtres.
 
 type: custom:health-dashboard-card
-person1:
-  name: "Jean"
-  gender: male
-  background_image: male-silhouette.png
-  sensors:
-    - entity: sensor.jean_poids
-      name: "Poids"
-      icon: "⚖️"
-    - entity: sensor.jean_imc
-      name: "IMC"
-      icon: "📊"
-    - entity: sensor.jean_taille
-      name: "Taille"
-      icon: "📏"
-    - entity: sensor.jean_frequence_cardiaque
-      name: "Cœur"
-      icon: "❤️"
-    - entity: sensor.jean_tension_systolique
-      name: "Tension Sys"
-      icon: "🩺"
-    - entity: sensor.jean_tension_diastolique
-      name: "Tension Dia"
-      icon: "🩺"
-    - entity: sensor.jean_temperature
-      name: "Température"
-      icon: "🌡️"
-    - entity: sensor.jean_glycemie
-      name: "Glycémie"
-      icon: "🩸"
-    - entity: sensor.jean_saturation_o2
-      name: "Saturation O2"
-      icon: "🫀"
-    - entity: sensor.jean_pas_quotidiens
-      name: "Pas"
-      icon: "🏃"
-    - entity: sensor.jean_calories
-      name: "Calories"
-      icon: "🔥"
-    - entity: sensor.jean_sommeil
-      name: "Sommeil"
-      icon: "😴"
-
-person2:
-  name: "Marie"
-  gender: female
-  background_image: female-silhouette.png
-  sensors:
-    - entity: sensor.marie_poids
-      name: "Poids"
-      icon: "⚖️"
-    - entity: sensor.marie_imc
-      name: "IMC"
-      icon: "📊"
-    - entity: sensor.marie_taille
-      name: "Taille"
-      icon: "📏"
-    - entity: sensor.marie_frequence_cardiaque
-      name: "Cœur"
-      icon: "❤️"
-    - entity: sensor.marie_tension_systolique
-      name: "Tension Sys"
-      icon: "🩺"
-    - entity: sensor.marie_tension_diastolique
-      name: "Tension Dia"
-      icon: "🩺"
-    - entity: sensor.marie_temperature
-      name: "Température"
-      icon: "🌡️"
-    - entity: sensor.marie_glycemie
-      name: "Glycémie"
-      icon: "🩸"
-    - entity: sensor.marie_saturation_o2
-      name: "Saturation O2"
-      icon: "🫀"
-    - entity: sensor.marie_pas_quotidiens
-      name: "Pas"
-      icon: "🏃"
-    - entity: sensor.marie_calories
-      name: "Calories"
-      icon: "🔥"
-    - entity: sensor.marie_sommeil
-      name: "Sommeil"
-      icon: "😴"
+current_person_idx: 0
+people:
+  - name: Jean
+    image: ""
+    weight_entity: input_number.jean_poids
+    start: 92
+    ideal: 80
+    sensors:
+      - entity: input_number.jean_frequence_cardiaque
+        name: Cœur
+        icon: mdi:heart-pulse
+        cat: forme
+      - entity: input_number.jean_pas_quotidiens
+        name: Pas
+        icon: mdi:walk
+        cat: forme
+      - entity: input_number.jean_sommeil
+        name: Durée
+        icon: mdi:sleep
+        cat: sommeil
+      - entity: sensor.jean_imc
+        name: IMC
+        icon: mdi:human-male-height-variant
+        cat: sante
+      - entity: input_number.jean_tension_systolique
+        name: Tension sys.
+        icon: mdi:heart-pulse
+        cat: sante
+      - entity: input_number.jean_tension_diastolique
+        name: Tension dia.
+        icon: mdi:heart-pulse
+        cat: sante
+      - entity: input_number.jean_saturation_o2
+        name: Saturation O2
+        icon: mdi:lungs
+        cat: sante
+      - entity: input_number.jean_temperature
+        name: Température
+        icon: mdi:thermometer
+        cat: sante
+      - entity: input_number.jean_calories
+        name: Calories
+        icon: mdi:fire
+        cat: nutrition
+      - entity: input_number.jean_glycemie
+        name: Glycémie
+        icon: mdi:water
+        cat: nutrition
+  - name: Marie
+    image: ""
+    weight_entity: input_number.marie_poids
+    start: 70
+    ideal: 62
+    sensors:
+      - entity: input_number.marie_frequence_cardiaque
+        name: Cœur
+        icon: mdi:heart-pulse
+        cat: forme
+      - entity: input_number.marie_pas_quotidiens
+        name: Pas
+        icon: mdi:walk
+        cat: forme
+      - entity: input_number.marie_sommeil
+        name: Durée
+        icon: mdi:sleep
+        cat: sommeil
+      - entity: sensor.marie_imc
+        name: IMC
+        icon: mdi:human-male-height-variant
+        cat: sante
+      - entity: input_number.marie_tension_systolique
+        name: Tension sys.
+        icon: mdi:heart-pulse
+        cat: sante
+      - entity: input_number.marie_tension_diastolique
+        name: Tension dia.
+        icon: mdi:heart-pulse
+        cat: sante
+      - entity: input_number.marie_saturation_o2
+        name: Saturation O2
+        icon: mdi:lungs
+        cat: sante
+      - entity: input_number.marie_temperature
+        name: Température
+        icon: mdi:thermometer
+        cat: sante
+      - entity: input_number.marie_calories
+        name: Calories
+        icon: mdi:fire
+        cat: nutrition
+      - entity: input_number.marie_glycemie
+        name: Glycémie
+        icon: mdi:water
+        cat: nutrition
