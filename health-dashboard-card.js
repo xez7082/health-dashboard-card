@@ -4,7 +4,7 @@
  * https://github.com/xez7082/health-dashboard-card
  */
 
-const VERSION = '7.0.0';
+const VERSION = '7.0.1';
 
 const CATEGORIES = {
   forme:     { label: 'Forme',     emoji: '⚡', color: '#22d3ee' },
@@ -729,7 +729,7 @@ if (!customElements.get('health-dashboard-card')) {
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: 'health-dashboard-card',
-    name: 'Health Dashboard Card',
+    name: 'Nexus Santé',
     description: 'Santé, forme, sommeil et poids de plusieurs personnes',
     preview: true,
     documentationURL: 'https://github.com/xez7082/health-dashboard-card',

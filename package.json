@@ -1,6 +1,6 @@
 {
   "name": "health-dashboard-card",
-  "version": "7.0.0",
+  "version": "7.0.1",
   "description": "Carte Home Assistant pour suivre la santé, la forme, le sommeil et le poids de plusieurs personnes",
   "main": "health-dashboard-card.js",
   "scripts": {
