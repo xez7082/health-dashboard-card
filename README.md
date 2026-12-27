@@ -2,6 +2,8 @@
 
 [![Discord](https://img.shields.io/discord/1586764429154975865?color=7289da&logo=discord&logoColor=white)](https://discord.gg/KV7V337FuM)
 
+> 💬 **Une question, une idée, un bug ?** Rejoignez le Discord Nexus : https://discord.gg/KV7V337FuM
+
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![Version](https://img.shields.io/github/v/release/xez7082/health-dashboard-card)](https://github.com/xez7082/health-dashboard-card/releases)
 [![Licence](https://img.shields.io/github/license/xez7082/health-dashboard-card)](LICENSE)
