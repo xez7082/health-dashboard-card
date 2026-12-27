@@ -1,32 +1,20 @@
 {
   "name": "health-dashboard-card",
-  "version": "1.0.0",
-  "description": "Une carte personnalisée élégante pour Home Assistant permettant de suivre la santé de deux personnes",
+  "version": "7.0.0",
+  "description": "Carte Home Assistant pour suivre la santé, la forme, le sommeil et le poids de plusieurs personnes",
   "main": "health-dashboard-card.js",
   "scripts": {
-    "test": "echo \"Aucun test configuré pour le moment\" && exit 0"
+    "test": "node --check health-dashboard-card.js"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/votre-username/health-dashboard-card.git"
+    "url": "git+https://github.com/xez7082/health-dashboard-card.git"
   },
-  "keywords": [
-    "home-assistant",
-    "homeassistant",
-    "lovelace",
-    "custom-card",
-    "health",
-    "santé",
-    "dashboard",
-    "health-tracking",
-    "fitness",
-    "wellness",
-    "metrics"
-  ],
-  "author": "Votre Nom",
+  "keywords": ["home-assistant", "lovelace", "hacs", "custom-card", "health", "santé", "dashboard"],
+  "author": "xez7082",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/votre-username/health-dashboard-card/issues"
+    "url": "https://github.com/xez7082/health-dashboard-card/issues"
   },
-  "homepage": "https://github.com/votre-username/health-dashboard-card#readme"
+  "homepage": "https://github.com/xez7082/health-dashboard-card#readme"
 }

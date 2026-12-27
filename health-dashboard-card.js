@@ -1,677 +1,738 @@
 /**
- * HEALTH DASHBOARD CARD — V6.1
- * 500px strict sans scroll | Avatar cliquable | Auto-grid capteurs
+ * HEALTH DASHBOARD CARD
+ * Suivi de la santé, de la forme, du sommeil et du poids pour Home Assistant.
+ * https://github.com/xez7082/health-dashboard-card
  */
 
-const CAT = {
-  forme:     { label: '⚡ Forme',    color: '#06b6d4', bg: 'rgba(6,182,212,0.07)'   },
-  sommeil:   { label: '🌙 Sommeil',  color: '#818cf8', bg: 'rgba(129,140,248,0.07)' },
-  sante:     { label: '🩺 Santé',    color: '#10b981', bg: 'rgba(16,185,129,0.07)'  },
-  nutrition: { label: '🥗 Nutrition',color: '#f59e0b', bg: 'rgba(245,158,11,0.07)'  },
+const VERSION = '7.0.0';
+
+const CATEGORIES = {
+  forme:     { label: 'Forme',     emoji: '⚡', color: '#22d3ee' },
+  sommeil:   { label: 'Sommeil',   emoji: '🌙', color: '#a5b4fc' },
+  sante:     { label: 'Santé',     emoji: '🩺', color: '#34d399' },
+  nutrition: { label: 'Nutrition', emoji: '🥗', color: '#fbbf24' },
 };
+const DEFAULT_CATEGORY = 'forme';
+const DEFAULT_ICON = 'mdi:heart';
+
+/* ------------------------------------------------------------------ */
+/*  Outils                                                             */
+/* ------------------------------------------------------------------ */
+
+const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ESCAPES[c]);
+
+/** Nombre strict : « 82,5 » → 82.5, mais « 2026-05-02 », « unknown » ou '' → null. */
+const toNumber = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const n = Number(v.trim().replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+};
+
+const categoryOf = (key) => CATEGORIES[key] || {
+  label: key.charAt(0).toUpperCase() + key.slice(1), emoji: '📊', color: '#94a3b8',
+};
+
+const safeColor = (color, fallback) =>
+  (typeof color === 'string' && color && CSS.supports('color', color) ? color : fallback);
+
+const initial = (name) => ([...String(name || '?').trim()][0] || '?').toUpperCase();
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Copie la configuration et la ramène au format actuel. Accepte aussi :
+ *  - person1 / person2 / current_view (versions 1 à 4) ;
+ *  - people sous forme d'objet unique (versions 5 et 6) ;
+ *  - « category » et « color » à la place de « cat » et « col ».
+ */
+function normalizeConfig(raw) {
+  if (!isObject(raw)) throw new Error('Configuration invalide');
+  const config = JSON.parse(JSON.stringify(raw));
+
+  let people = Array.isArray(config.people) ? config.people
+    : isObject(config.people) ? [config.people] : [];
+
+  const legacyKeys = Object.keys(config)
+    .filter((k) => /^person\d+$/.test(k))
+    .sort((a, b) => a.slice(6) - b.slice(6));
+  if (!people.length && legacyKeys.length) {
+    people = legacyKeys.map((k) => config[k]);
+    const view = legacyKeys.indexOf(config.current_view);
+    if (config.current_person_idx === undefined && view > 0) config.current_person_idx = view;
+  }
+  legacyKeys.forEach((k) => delete config[k]);
+  delete config.current_view;
+
+  people = people.filter(isObject);
+  if (!people.length) people = [{ name: 'Moi' }];
+
+  config.people = people.map((person) => ({
+    ...person,
+    sensors: (Array.isArray(person.sensors) ? person.sensors : []).filter(isObject).map((s) => {
+      const { category, color, ...sensor } = s;
+      sensor.cat = String(sensor.cat || category || DEFAULT_CATEGORY);
+      if (!sensor.col && color) sensor.col = color;
+      return sensor;
+    }),
+  }));
+
+  const idx = Math.trunc(Number(config.current_person_idx));
+  config.current_person_idx = idx >= 0 && idx < config.people.length ? idx : 0;
+  return config;
+}
+
+function formatNumber(hass, n, digits = {}) {
+  const locale = hass?.locale || {};
+  const language = locale.language || hass?.language || 'fr';
+  const formats = {
+    comma_decimal: ['en-US', 'en'],
+    decimal_comma: ['de', 'es', 'it'],
+    space_comma: ['fr', 'sv', 'cs'],
+    quote_decimal: ['de-CH'],
+    system: undefined,
+  };
+  const target = locale.number_format in formats ? formats[locale.number_format] : language;
+  const options = { maximumFractionDigits: 2, ...digits };
+  if (locale.number_format === 'none') options.useGrouping = false;
+  try {
+    return new Intl.NumberFormat(target, options).format(n);
+  } catch (_) {
+    return new Intl.NumberFormat('fr', options).format(n);
+  }
+}
+
+/** Progression vers l'objectif, que l'on cherche à perdre ou à prendre du poids. */
+function weightProgress(current, start, ideal) {
+  if (start === null || ideal === null || start === ideal) return null;
+  const ratio = (start - current) / (start - ideal);
+  return { percent: Math.round(Math.min(1, Math.max(0, ratio)) * 100), reached: ratio >= 1 };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Carte                                                              */
+/* ------------------------------------------------------------------ */
+
+const CARD_STYLE = `
+  :host { display: block; height: 100%; }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+
+  ha-card {
+    --accent: var(--hdc-accent, #22d3ee);
+    --text: var(--hdc-text, #f8fafc);
+    --muted: var(--hdc-muted, #cbd5e1);
+    display: flex; flex-direction: column;
+    min-height: 100%;
+    overflow: hidden;
+    container-type: inline-size;
+    font-family: var(--ha-font-family-body, 'Roboto', 'Segoe UI', sans-serif);
+    color: var(--text);
+    background: var(--hdc-background, #0d1321);
+    border: 1px solid #334155;
+    border-radius: var(--ha-card-border-radius, 20px);
+  }
+  ha-card.sized { height: var(--hdc-height); min-height: 0; }
+  ha-card.sized.free { height: auto; min-height: var(--hdc-height); }
+  .stripe { flex: none; height: 3px; background: linear-gradient(90deg, #22d3ee, #818cf8, #34d399); }
+
+  .hero {
+    flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px;
+    padding: 10px 14px; background: #111827; border-bottom: 1px solid #334155;
+  }
+  .avatar {
+    flex: none; width: 52px; height: 52px; border-radius: 50%; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    background: #1e293b; border: 2px solid var(--accent);
+    font-size: 22px; font-weight: 800; color: var(--accent);
+  }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .name { font-size: 20px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }
+  .subtitle { font-size: 14px; color: var(--muted); }
+  .ecg { flex: 1; min-width: 60px; height: 32px; overflow: hidden; position: relative; opacity: .6; }
+  .ecg svg { position: absolute; inset: 0 auto 0 0; width: 200%; height: 100%; animation: ecg 3s linear infinite; }
+  .ecg path { stroke: var(--accent); }
+  @keyframes ecg { to { transform: translateX(-50%); } }
+  .people { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  .people button {
+    min-height: 48px; min-width: 48px; padding: 0 18px; border-radius: 24px;
+    background: #1e293b; border: 2px solid #64748b; font-size: 16px; font-weight: 700;
+  }
+  .people button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #06121f; }
+
+  .body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+  .section {
+    flex: 1 0 auto; display: flex; flex-direction: column;
+    border: 1px solid var(--c); border-radius: 14px; background: rgba(255,255,255,.03);
+  }
+  .section h3 { padding: 8px 12px 0; font-size: 15px; font-weight: 700; color: var(--c); line-height: 1.3; }
+  .grid {
+    flex: 1; display: grid; gap: 8px; padding: 8px 10px 10px;
+    grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  }
+  .tile {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    min-height: 88px; min-width: 0; padding: 8px 6px; text-align: center;
+    background: #1b2436; border: 1px solid var(--c); border-radius: 12px;
+  }
+  .tile[disabled] { cursor: default; }
+  .icon { color: var(--c); font-size: 22px; line-height: 1; --mdc-icon-size: 24px; }
+  .label { font-size: 14px; line-height: 1.2; color: var(--muted); max-width: 100%; overflow-wrap: anywhere; }
+  .value { font-size: 20px; line-height: 1.15; font-weight: 700; max-width: 100%; overflow-wrap: anywhere; }
+  .value.long { font-size: 16px; }
+  .value.off { font-size: 14px; font-weight: 500; color: var(--muted); }
+
+  .weight {
+    flex: none; display: block; width: 100%; text-align: left; padding: 12px 16px;
+    background: #111827; border: 1px solid var(--accent); border-radius: 14px;
+  }
+  .row { display: flex; justify-content: space-between; align-items: flex-end; gap: 6px 14px; flex-wrap: wrap; }
+  .current { font-size: 30px; font-weight: 800; line-height: 1.1; color: var(--accent); }
+  .current.off { font-size: 18px; color: var(--muted); }
+  .right { text-align: right; margin-left: auto; }
+  .diff { font-size: 20px; font-weight: 700; }
+  .good { color: #4ade80; }
+  .bad { color: #fca5a5; }
+  .track { height: 10px; margin: 10px 0 8px; border-radius: 5px; background: #334155; overflow: hidden; }
+  .bar { height: 100%; width: 0; border-radius: 5px; background: linear-gradient(90deg, #22d3ee, #34d399); transition: width .8s ease; }
+  .marks { font-size: 14px; color: var(--muted); }
+  .empty { flex: 1; display: grid; place-items: center; min-height: 120px; padding: 16px; font-size: 16px; line-height: 1.5; color: var(--muted); text-align: center; }
+  [hidden] { display: none !important; }
+
+  /* Hauteur imposée : on resserre avant d'agrandir la carte, jamais sous 12 px. */
+  .tight .hero { padding: 6px 12px; }
+  .tight .body { gap: 6px; padding: 6px; }
+  .tight .section h3 { padding: 4px 10px 0; font-size: 14px; }
+  .tight .grid { gap: 6px; padding: 4px 6px 6px; }
+  .tight .tile { min-height: 64px; padding: 4px; gap: 1px; }
+  .tight .icon { font-size: 18px; --mdc-icon-size: 18px; }
+  .tight .label { font-size: 13px; }
+  .tight .value { font-size: 18px; }
+  .tight .value.long { font-size: 14px; }
+  .tight .weight { padding: 6px 12px; }
+  .tight .current { font-size: 24px; }
+  .tight .track { margin: 6px 0 4px; height: 8px; }
+  .tighter .icon { display: none; }
+  .tighter .tile { min-height: 48px; }
+  .tighter .label { font-size: 12px; }
+  .tighter .value { font-size: 16px; }
+
+  @container (max-width: 560px) { .ecg { display: none; } .people { margin-left: 0; } }
+  @media (prefers-reduced-motion: reduce) { .ecg svg { animation: none; } .bar { transition: none; } }
+`;
 
 class HealthDashboardCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
-    this._editingImage = false;
+    this._idx = 0;
+    this._seen = null;
   }
 
   static getConfigElement() { return document.createElement('health-dashboard-card-editor'); }
 
-  static getStubConfig() {
+  static getStubConfig(hass) {
+    const weight = Object.values(hass?.states || {})
+      .find((s) => s.entity_id.startsWith('sensor.') && s.attributes.device_class === 'weight');
     return {
       current_person_idx: 0,
-      people: [{ name: 'Moi', weight_entity: '', start: 80, ideal: 75, image: '', sensors: [] }]
+      people: [{ name: 'Moi', weight_entity: weight?.entity_id || '', start: 80, ideal: 75, image: '', sensors: [] }],
     };
   }
 
   setConfig(config) {
-    this._config = JSON.parse(JSON.stringify(config));
-    if (!Array.isArray(this._config.people)) {
-      const old = this._config.people;
-      this._config.people = old && old.name ? [old] : [];
+    const next = normalizeConfig(config);
+    const previousDefault = this._config?.current_person_idx;
+    // La personne choisie à l'écran est gardée tant que le profil par défaut ne change pas.
+    if (previousDefault !== next.current_person_idx || this._idx >= next.people.length) {
+      this._idx = next.current_person_idx;
     }
-    if (!this._config.people.length)
-      this._config.people = [{ name: 'Nouveau', sensors: [], start: 80, ideal: 75 }];
-    if (this._config.current_person_idx === undefined) this._config.current_person_idx = 0;
-    this.render();
+    this._config = next;
+    this._render();
   }
 
-  set hass(hass) { this._hass = hass; this.update(); }
-
-  _fmt(v) {
-    const n = parseFloat(v);
-    return isNaN(n) ? v : n.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
+  set hass(hass) {
+    this._hass = hass;
+    this._update();
   }
 
-  update() {
-    if (!this._hass || !this.shadowRoot || !this._config) return;
-    const p = this._config.people[this._config.current_person_idx];
-    if (!p) return;
+  get hass() { return this._hass; }
 
-    (p.sensors || []).forEach((s, i) => {
-      const el = this.shadowRoot.getElementById(`s-${i}-v`);
-      if (el && s.entity && this._hass.states[s.entity])
-        el.textContent = this._fmt(this._hass.states[s.entity].state) + (s.unit || '');
+  getCardSize() {
+    const sections = this._config ? this._sections().length : 1;
+    return 3 + sections * 3;
+  }
+
+  getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
+
+  connectedCallback() {
+    this._observer ??= new ResizeObserver(() => this._fit());
+    this._observer.observe(this);
+  }
+
+  disconnectedCallback() { this._observer?.disconnect(); }
+
+  get _person() { return this._config.people[this._idx]; }
+
+  _sections() {
+    const groups = new Map(Object.keys(CATEGORIES).map((k) => [k, []]));
+    this._person.sensors.forEach((sensor, i) => {
+      if (!groups.has(sensor.cat)) groups.set(sensor.cat, []);
+      groups.get(sensor.cat).push({ sensor, i });
     });
-
-    const stateW = p.weight_entity && this._hass.states[p.weight_entity];
-    if (stateW) {
-      const cur = parseFloat(stateW.state);
-      const start = parseFloat(p.start) || cur;
-      const ideal = parseFloat(p.ideal) || cur;
-      const diff = (cur - start).toFixed(2);
-      const total = Math.abs(start - ideal);
-      const done = Math.abs(start - cur);
-      const pct = total ? Math.min(100, Math.max(0, (done / total) * 100)) : 0;
-
-      const set = (id, txt) => { const e = this.shadowRoot.getElementById(id); if (e) e.textContent = txt; };
-      set('weight-val', cur.toFixed(2) + ' kg');
-      set('prog-pct', Math.round(pct) + '% atteint');
-      set('reste-val', Math.abs(cur - ideal).toFixed(2) + ' kg restants');
-
-      const dEl = this.shadowRoot.getElementById('diff-val');
-      if (dEl) {
-        dEl.textContent = (diff > 0 ? '+' : '') + diff + ' kg';
-        dEl.style.color = cur <= start ? '#10b981' : '#ef4444';
-      }
-      const bar = this.shadowRoot.getElementById('prog-bar');
-      if (bar) bar.style.width = pct + '%';
-    }
+    return [...groups].filter(([, items]) => items.length);
   }
 
-  _groups(sensors) {
-    const g = {};
-    (sensors || []).forEach((s, i) => {
-      const c = s.cat || 'forme';
-      if (!g[c]) g[c] = [];
-      g[c].push({ ...s, _idx: i });
-    });
-    return g;
-  }
+  _render() {
+    const { people, height } = this._config;
+    const person = this._person;
+    const sections = this._sections();
+    const name = person.name || `Profil ${this._idx + 1}`;
 
-  render() {
-    if (!this._config) return;
-    const idx = this._config.current_person_idx;
-    const p = this._config.people[idx] || this._config.people[0];
-    const groups = this._groups(p.sensors);
-    const cats = Object.keys(CAT).filter(k => groups[k]?.length > 0);
-    const initials = (p.name || '?')[0].toUpperCase();
+    const tile = ({ sensor, i }, cat) => {
+      const icon = sensor.icon || '';
+      const iconHtml = icon && !icon.includes(':')
+        ? `<span class="icon" aria-hidden="true">${esc(icon)}</span>`
+        : `<ha-icon class="icon" data-icon="${i}" icon="${esc(icon || DEFAULT_ICON)}"></ha-icon>`;
+      return `
+        <button class="tile" type="button" data-entity="${esc(sensor.entity)}" ${sensor.entity ? '' : 'disabled'}
+          style="--c:${esc(safeColor(sensor.col, cat.color))}">
+          ${iconHtml}
+          <span class="label" data-label="${i}">${esc(sensor.name || sensor.entity || 'Capteur')}</span>
+          <span class="value off" data-value="${i}">—</span>
+        </button>`;
+    };
 
     this.shadowRoot.innerHTML = `
-      <style>
-        :host { display: block; }
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-        .card {
-          font-family: 'Roboto', 'Segoe UI', sans-serif;
-          background: #0d1321;
-          border-radius: 20px;
-          color: #e2e8f0;
-          border: 1px solid #1e2d3d;
-          height: 500px;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-          position: relative;
-        }
-        .card::before {
-          content: '';
-          position: absolute;
-          top: 0; left: 0; right: 0; height: 3px;
-          background: linear-gradient(90deg, #06b6d4, #818cf8, #10b981);
-          z-index: 5;
-        }
-
-        .hero {
-          flex-shrink: 0;
-          padding: 14px 14px 10px;
-          background: #111827;
-          border-bottom: 1px solid #1e2d3d;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          position: relative;
-        }
-
-        .av-wrap {
-          position: relative;
-          width: 44px; height: 44px;
-          flex-shrink: 0;
-          cursor: pointer;
-        }
-        .av-wrap:hover .av-overlay { opacity: 1; }
-        .avatar {
-          width: 44px; height: 44px;
-          border-radius: 50%;
-          background: #1e2d3d;
-          border: 2px solid #06b6d4;
-          overflow: hidden;
-          display: flex; align-items: center; justify-content: center;
-        }
-        .avatar img { width: 100%; height: 100%; object-fit: cover; }
-        .av-initials { font-size: 17px; font-weight: 800; color: #06b6d4; }
-        .av-overlay {
-          position: absolute; inset: 0;
-          border-radius: 50%;
-          background: rgba(6,182,212,0.8);
-          display: flex; align-items: center; justify-content: center;
-          font-size: 15px;
-          opacity: 0;
-          transition: opacity 0.2s;
-        }
-
-        .img-popup {
-          position: absolute;
-          top: 58px; left: 10px;
-          width: 260px;
-          background: #1e293b;
-          border: 1px solid #334155;
-          border-radius: 10px;
-          padding: 10px;
-          z-index: 50;
-          display: flex; gap: 6px;
-          box-shadow: 0 8px 24px rgba(0,0,0,0.5);
-        }
-        .img-popup input {
-          flex: 1; padding: 6px 8px;
-          background: #0f172a; color: #e2e8f0;
-          border: 1px solid #334155; border-radius: 6px;
-          font-size: 11px; outline: none;
-        }
-        .img-popup button {
-          padding: 6px 10px; border-radius: 6px; border: none;
-          background: #06b6d4; color: #000; font-weight: 700; cursor: pointer; font-size: 11px;
-        }
-
-        .name { font-size: 14px; font-weight: 700; color: #f1f5f9; }
-        .subtitle { font-size: 10px; color: #64748b; margin-top: 1px; letter-spacing: 0.8px; text-transform: uppercase; }
-
-        .ecg { flex: 1; height: 30px; overflow: hidden; opacity: 0.5; min-width: 60px; position: relative; }
-        .ecg svg { position: absolute; left: 0; top: 0; width: 200%; height: 100%; animation: ecg 2s linear infinite; }
-        @keyframes ecg { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-
-        .sw-btns { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
-        .sw-btn {
-          background: #1e2d3d; border: 1px solid #2d4057;
-          color: #94a3b8; padding: 5px 10px; border-radius: 20px;
-          cursor: pointer; font-size: 10px; font-weight: 700;
-          text-transform: uppercase; letter-spacing: 0.5px;
-        }
-        .sw-btn.on { background: #06b6d4; border-color: #06b6d4; color: #0d1321; }
-
-        .body {
-          flex: 1;
-          min-height: 0;
-          padding: 8px;
-          display: flex;
-          flex-direction: column;
-          gap: 7px;
-          overflow: hidden;
-        }
-
-        .section {
-          flex: 1;
-          min-height: 0;
-          border-radius: 12px;
-          border: 1px solid;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-        }
-        .sec-hdr {
-          flex-shrink: 0;
-          display: flex; align-items: center; gap: 7px;
-          padding: 5px 11px;
-          font-size: 10px; font-weight: 800;
-          letter-spacing: 0.8px; text-transform: uppercase;
-        }
-        .dot { width: 6px; height: 6px; border-radius: 50%; animation: pdot 2s infinite; flex-shrink: 0; }
-        @keyframes pdot { 0%,100%{transform:scale(1);opacity:1} 50%{transform:scale(1.5);opacity:0.6} }
-        .sensor-grid {
-          flex: 1;
-          min-height: 0;
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(65px, 1fr));
-          gap: 5px;
-          padding: 5px 8px 8px;
-          align-content: stretch;
-        }
-        .sensor-box {
-          border-radius: 9px;
-          padding: 5px 4px;
-          display: flex; flex-direction: column;
-          align-items: center; justify-content: center; gap: 2px;
-          background: rgba(255,255,255,0.04);
-          border: 1px solid rgba(255,255,255,0.07);
-          text-align: center;
-          min-height: 0;
-          overflow: hidden;
-        }
-        .s-name {
-          font-size: 8px; color: #94a3b8;
-          text-transform: uppercase; letter-spacing: 0.4px; font-weight: 700;
-          line-height: 1.2; font-family: sans-serif;
-        }
-        .s-val {
-          font-size: 12px; font-weight: 800;
-          font-family: 'Courier New', monospace; letter-spacing: -0.5px; line-height: 1;
-        }
-
-        .wcard {
-          flex-shrink: 0;
-          background: #111827;
-          border-radius: 12px;
-          padding: 10px 13px;
-          border: 1px solid #1e3a5f;
-        }
-        .wrow { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 7px; }
-        .wlbl { font-size: 8px; color: #64748b; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 700; font-family: sans-serif; }
-        .wval { font-size: 22px; font-weight: 900; color: #06b6d4; line-height: 1; margin-top: 1px; font-family: 'Courier New', monospace; }
-        .diff-val { font-size: 14px; font-weight: 700; font-family: 'Courier New', monospace; }
-        .prog-pct { font-size: 9px; color: #06b6d4; font-weight: 700; margin-top: 1px; font-family: sans-serif; }
-        .track { height: 5px; background: #1e2d3d; border-radius: 3px; overflow: hidden; margin-bottom: 6px; }
-        .bar { height: 100%; background: linear-gradient(90deg, #06b6d4, #10b981); width: 0%; border-radius: 3px; transition: width 1.2s cubic-bezier(0.4,0,0.2,1); }
-        .wfooter { display: flex; justify-content: space-between; font-size: 8px; color: #64748b; font-weight: 700; font-family: sans-serif; }
-
-        .empty { flex: 1; display: flex; align-items: center; justify-content: center; color: #334155; font-size: 12px; text-align: center; font-family: sans-serif; line-height: 1.6; }
-      </style>
-
-      <div class="card">
+      <style>${CARD_STYLE}</style>
+      <ha-card>
+        <div class="stripe"></div>
         <div class="hero">
-          <div class="av-wrap" id="av-btn">
-            <div class="avatar">
-              ${p.image
-                ? `<img src="${p.image}" alt="${p.name}">`
-                : `<span class="av-initials">${initials}</span>`}
-            </div>
-            <div class="av-overlay">📷</div>
-          </div>
-
-          ${this._editingImage ? `
-            <div class="img-popup" id="img-popup">
-              <input type="text" id="img-input" placeholder="URL de la photo (https://…)" value="${p.image || ''}">
-              <button id="img-ok">OK</button>
-            </div>
-          ` : ''}
-
+          <div class="avatar">${person.image ? `<img src="${esc(person.image)}" alt="">` : esc(initial(name))}</div>
           <div>
-            <div class="name">${p.name || 'Utilisateur'}</div>
-            <div class="subtitle">Tableau de bord santé</div>
+            <div class="name">${esc(name)}</div>
+            <div class="subtitle">${esc(this._config.title || 'Tableau de bord santé')}</div>
           </div>
-          <div class="ecg">
+          <div class="ecg" aria-hidden="true">
             <svg viewBox="0 0 200 30" fill="none" preserveAspectRatio="none">
-              <path d="M0,15 L25,15 L32,4 L39,26 L46,2 L53,28 L60,15 L100,15 L107,4 L114,26 L121,2 L128,28 L135,15 L200,15" stroke="#06b6d4" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              <path vector-effect="non-scaling-stroke" stroke-width="2" stroke-linejoin="round" d="M0,15 L25,15 L32,4 L39,26 L46,2 L53,28 L60,15 L125,15 L132,4 L139,26 L146,2 L153,28 L160,15 L200,15"/>
             </svg>
           </div>
-          ${this._config.people.length > 1 ? `
-            <div class="sw-btns">
-              ${this._config.people.map((person, i) => `
-                <button class="sw-btn ${idx === i ? 'on' : ''}" id="btn-p-${i}">${(person.name || 'P'+(i+1)).substring(0,7).toUpperCase()}</button>
-              `).join('')}
-            </div>
-          ` : ''}
+          ${people.length > 1 ? `
+            <div class="people" role="group" aria-label="Choix de la personne">
+              ${people.map((p, i) => `<button type="button" data-person="${i}" aria-pressed="${i === this._idx}">${esc(p.name || `Profil ${i + 1}`)}</button>`).join('')}
+            </div>` : ''}
         </div>
-
         <div class="body">
-          ${cats.length === 0
-            ? `<div class="empty">Aucun capteur configuré.<br>Ajoutez des capteurs dans l'éditeur ✏️</div>`
-            : cats.map(cat => {
-                const cfg = CAT[cat];
-                return `
-                  <div class="section" style="border-color:${cfg.color}2e; background:${cfg.bg};">
-                    <div class="sec-hdr" style="background:${cfg.color}12; color:${cfg.color};">
-                      <span class="dot" style="background:${cfg.color};"></span>
-                      ${cfg.label}
-                    </div>
-                    <div class="sensor-grid">
-                      ${groups[cat].map(s => `
-                        <div class="sensor-box" style="border-color:${s.col || cfg.color}2e;">
-                          <ha-icon icon="${s.icon || 'mdi:heart'}" style="--mdc-icon-size:16px; color:${s.col || cfg.color};"></ha-icon>
-                          <div class="s-name">${s.name || '—'}</div>
-                          <div class="s-val" id="s-${s._idx}-v" style="color:${s.col || cfg.color};">--</div>
-                        </div>
-                      `).join('')}
-                    </div>
-                  </div>
-                `;
-              }).join('')
-          }
-
-          <div class="wcard">
-            <div class="wrow">
-              <div>
-                <div class="wlbl">⚖ Poids actuel</div>
-                <div class="wval" id="weight-val">--</div>
+          ${sections.map(([key, items]) => {
+            const cat = categoryOf(key);
+            return `
+              <section class="section" style="--c:${cat.color}">
+                <h3>${cat.emoji} ${esc(cat.label)}</h3>
+                <div class="grid">${items.map((item) => tile(item, cat)).join('')}</div>
+              </section>`;
+          }).join('')}
+          ${!sections.length && !person.weight_entity
+            ? '<div class="empty">Aucun capteur configuré.<br>Ajoutez-en avec l’éditeur de la carte.</div>' : ''}
+          ${person.weight_entity ? `
+            <button class="weight" type="button" data-entity="${esc(person.weight_entity)}">
+              <div class="row">
+                <div><div class="marks">⚖️ Poids actuel</div><div class="current off" id="current">—</div></div>
+                <div class="right"><div class="diff" id="diff"></div><div class="marks" id="percent"></div></div>
               </div>
-              <div style="text-align:right;">
-                <div class="diff-val" id="diff-val">--</div>
-                <div class="prog-pct" id="prog-pct">0% atteint</div>
+              <div id="goal" hidden>
+                <div class="track"><div class="bar" id="bar"></div></div>
+                <div class="row marks"><span id="start"></span><span id="left"></span><span id="ideal"></span></div>
               </div>
-            </div>
-            <div class="track"><div class="bar" id="prog-bar"></div></div>
-            <div class="wfooter">
-              <span>🏁 Départ : ${p.start} kg</span>
-              <span id="reste-val">-- restants</span>
-              <span>🎯 But : ${p.ideal} kg</span>
-            </div>
-          </div>
+            </button>` : ''}
         </div>
-      </div>
-    `;
+      </ha-card>`;
 
-    // Avatar → toggle popup
-    this.shadowRoot.getElementById('av-btn').onclick = (e) => {
-      e.stopPropagation();
-      this._editingImage = !this._editingImage;
-      this.render();
-    };
-
-    // Valider URL
-    const imgOk = this.shadowRoot.getElementById('img-ok');
-    if (imgOk) {
-      imgOk.onclick = (e) => {
-        e.stopPropagation();
-        const val = this.shadowRoot.getElementById('img-input').value.trim();
-        this._config.people[idx].image = val;
-        this._editingImage = false;
-        this._fire();
-      };
+    const card = this.shadowRoot.querySelector('ha-card');
+    const size = typeof height === 'number' || /^\d+$/.test(height || '') ? `${height}px` : height;
+    if (size && size !== 'auto' && CSS.supports('height', size)) {
+      card.classList.add('sized');
+      card.style.setProperty('--hdc-height', size);
     }
 
-    // Fermer popup si clic ailleurs sur la carte
-    this.shadowRoot.querySelector('.card').addEventListener('click', (e) => {
-      if (this._editingImage && !e.target.closest('#av-btn') && !e.target.closest('#img-popup')) {
-        this._editingImage = false;
-        this.render();
-      }
-    });
+    const img = this.shadowRoot.querySelector('.avatar img');
+    img?.addEventListener('error', () => { img.parentElement.textContent = initial(name); });
 
-    // Switchers personnes
-    this._config.people.forEach((_, i) => {
-      const btn = this.shadowRoot.getElementById(`btn-p-${i}`);
-      if (btn) btn.onclick = (e) => { e.stopPropagation(); this._config.current_person_idx = i; this._fire(); };
-    });
+    this.shadowRoot.querySelectorAll('[data-person]').forEach((b) => b.addEventListener('click', () => {
+      this._idx = Number(b.dataset.person);
+      this._render();
+      this.shadowRoot.querySelector(`[data-person="${this._idx}"]`)?.focus({ preventScroll: true });
+    }));
+    this.shadowRoot.querySelectorAll('[data-entity]').forEach((b) => b.addEventListener('click', () => {
+      if (!b.dataset.entity) return;
+      this.dispatchEvent(new CustomEvent('hass-more-info', {
+        detail: { entityId: b.dataset.entity }, bubbles: true, composed: true,
+      }));
+    }));
 
-    if (this._hass) this.update();
+    this._seen = null;
+    this._update();
+    this._fit();
   }
 
-  _fire() {
-    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }));
-    this.render();
+  /** Texte affiché pour un capteur ; ok = false si la valeur n'est pas exploitable. */
+  _display(sensor) {
+    if (!sensor.entity) return { text: 'À configurer', ok: false };
+    const state = this._hass.states[sensor.entity];
+    if (!state) return { text: 'Introuvable', ok: false };
+    if (state.state === 'unavailable') return { text: 'Indisponible', ok: false };
+    if (state.state === 'unknown' || state.state === '') return { text: 'Inconnu', ok: false };
+
+    const unit = String(sensor.unit || '').trim();
+    const n = toNumber(state.state);
+    if (n === null) {
+      const text = this._hass.formatEntityState?.(state) ?? state.state;
+      return { text: unit ? `${text}\u00a0${unit}` : text, ok: true };
+    }
+    const decimals = toNumber(sensor.decimals);
+    const digits = decimals === null ? {}
+      : { minimumFractionDigits: Math.min(6, Math.max(0, Math.trunc(decimals))), maximumFractionDigits: Math.min(6, Math.max(0, Math.trunc(decimals))) };
+    const shownUnit = unit || state.attributes.unit_of_measurement || '';
+    return { text: formatNumber(this._hass, n, digits) + (shownUnit ? `\u00a0${shownUnit}` : ''), ok: true };
+  }
+
+  _update() {
+    if (!this._hass || !this._config) return;
+    const person = this._person;
+
+    // Home Assistant appelle ce code à chaque changement d'état : on ignore ceux qui ne nous concernent pas.
+    const seen = [this._hass.locale, person.weight_entity && this._hass.states[person.weight_entity],
+      ...person.sensors.map((s) => this._hass.states[s.entity])];
+    if (this._seen && seen.length === this._seen.length && seen.every((v, i) => v === this._seen[i])) return;
+    this._seen = seen;
+
+    const $ = (selector) => this.shadowRoot.querySelector(selector);
+    person.sensors.forEach((sensor, i) => {
+      const { text, ok } = this._display(sensor);
+      const value = $(`[data-value="${i}"]`);
+      value.textContent = text;
+      value.classList.toggle('off', !ok);
+      value.classList.toggle('long', ok && text.length > 12);
+      const attributes = this._hass.states[sensor.entity]?.attributes;
+      if (!sensor.name && attributes?.friendly_name) $(`[data-label="${i}"]`).textContent = attributes.friendly_name;
+      if (!sensor.icon && attributes?.icon) $(`[data-icon="${i}"]`)?.setAttribute('icon', attributes.icon);
+    });
+
+    if (person.weight_entity) this._updateWeight(person, $);
+    this._fit();
+  }
+
+  _updateWeight(person, $) {
+    const state = this._hass.states[person.weight_entity];
+    const current = toNumber(state?.state);
+    const { text } = this._display({ entity: person.weight_entity });
+    $('#current').textContent = text;
+    $('#current').classList.toggle('off', current === null);
+
+    const start = toNumber(person.start);
+    const ideal = toNumber(person.ideal);
+    const unit = state?.attributes.unit_of_measurement || 'kg';
+    const fmt = (n) => `${formatNumber(this._hass, n)}\u00a0${unit}`;
+    const progress = current === null ? null : weightProgress(current, start, ideal);
+
+    const diffEl = $('#diff');
+    diffEl.textContent = '';
+    diffEl.className = 'diff';
+    if (current !== null && start !== null) {
+      const diff = Math.round((current - start) * 100) / 100;
+      diffEl.textContent = `${diff > 0 ? '+' : ''}${fmt(diff)}`;
+      if (diff && ideal !== null && ideal !== start) {
+        diffEl.classList.add(Math.sign(diff) === Math.sign(ideal - start) ? 'good' : 'bad');
+      }
+    }
+
+    $('#percent').textContent = progress ? `${progress.percent}\u00a0% atteint` : '';
+    $('#goal').hidden = !progress;
+    if (!progress) return;
+    $('#bar').style.width = `${progress.percent}%`;
+    $('#start').textContent = `🏁 Départ : ${fmt(start)}`;
+    $('#ideal').textContent = `🎯 Objectif : ${fmt(ideal)}`;
+    $('#left').textContent = progress.reached ? '🎉 Objectif atteint' : `Reste ${fmt(Math.abs(current - ideal))}`;
+  }
+
+  /** Avec une hauteur imposée, resserre le contenu ; s'il ne tient toujours pas, la carte s'agrandit. */
+  _fit() {
+    const card = this.shadowRoot.querySelector('ha-card.sized');
+    if (!card || !card.clientWidth) return;
+    const body = card.querySelector('.body');
+    card.classList.remove('tight', 'tighter', 'free');
+    for (const step of ['tight', 'tighter', 'free']) {
+      if (body.scrollHeight <= body.clientHeight + 1) return;
+      card.classList.add(step);
+    }
   }
 }
 
+/* ------------------------------------------------------------------ */
+/*  Éditeur visuel                                                     */
+/* ------------------------------------------------------------------ */
 
-/** ================================================================
- *  ÉDITEUR — V6.1
- * ================================================================ */
+const LABELS = {
+  title: 'Sous-titre', height: 'Hauteur de la carte', current_person_idx: 'Profil affiché par défaut',
+  name: 'Nom affiché', image: 'Photo', weight_entity: 'Capteur de poids',
+  start: 'Poids de départ', ideal: 'Objectif', entity: 'Capteur', unit: 'Unité',
+  decimals: 'Décimales', icon: 'Icône', col: 'Couleur', cat: 'Section',
+};
+const HELPERS = {
+  height: 'Vide = automatique. Exemples : 500 ou calc(100vh - 56px)',
+  image: 'Adresse de l’image, par exemple /local/photo.jpg',
+  unit: 'Vide = unité du capteur',
+  decimals: 'Vide = 2 au maximum',
+};
+
+const hexToRgb = (hex) => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+  return m ? m.slice(1).map((h) => parseInt(h, 16)) : undefined;
+};
+const rgbToHex = (rgb) => `#${rgb.map((n) => Math.round(n).toString(16).padStart(2, '0')).join('')}`;
+
+const EDITOR_STYLE = `
+  * { box-sizing: border-box; }
+  :host { display: block; color: var(--primary-text-color); font-size: 16px; }
+  h3 { margin: 22px 0 10px; font-size: 18px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  button {
+    min-height: 48px; min-width: 48px; padding: 0 16px; border-radius: 12px; cursor: pointer;
+    font: inherit; font-weight: 600; color: var(--primary-text-color);
+    background: var(--secondary-background-color); border: 1px solid var(--divider-color);
+  }
+  button:focus-visible { outline: 3px solid var(--primary-color); outline-offset: 2px; }
+  button:disabled { opacity: .4; cursor: default; }
+  button[aria-pressed="true"] { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+  .danger { color: var(--error-color); border-color: var(--error-color); }
+  .wide { width: 100%; }
+  .sensor { border: 1px solid var(--divider-color); border-radius: 12px; margin-bottom: 10px; }
+  .head { display: flex; gap: 6px; padding: 6px; }
+  .toggle { flex: 1; min-width: 0; text-align: left; border-color: transparent; background: none; overflow-wrap: anywhere; }
+  .toggle small { display: block; font-size: 14px; font-weight: 400; color: var(--secondary-text-color); }
+  .head button:not(.toggle) { padding: 0; }
+  .sensor ha-form { display: block; padding: 6px 12px 14px; }
+  .none { color: var(--secondary-text-color); margin: 0 0 14px; }
+`;
+
 class HealthDashboardCardEditor extends HTMLElement {
-  constructor() { super(); this._tab = 'profil'; this._expandedSensor = null; }
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._idx = 0;
+    this._open = -1;
+    this._forms = [];
+  }
 
   setConfig(config) {
-    this._config = JSON.parse(JSON.stringify(config));
-    this.render();
+    const next = normalizeConfig(config);
+    // Retour de notre propre modification : ne rien reconstruire, sinon le champ en cours perd le focus.
+    if (this._config && JSON.stringify(next) === JSON.stringify(this._config)) return;
+    const first = !this._config;
+    this._config = next;
+    if (first || this._idx >= next.people.length) this._idx = next.current_person_idx;
+    this._render();
   }
 
-  get _p() { return this._config.people[this._config.current_person_idx || 0]; }
-
-  render() {
-    if (!this._config) return;
-    const idx = this._config.current_person_idx || 0;
-    const p = this._p;
-
-    this.innerHTML = `
-      <style>
-        .ed { padding: 14px; background: #0d0d1a; color: #e2e8f0; font-family: 'Segoe UI', sans-serif; font-size: 13px; border-radius: 12px; }
-        *, *::before, *::after { box-sizing: border-box; }
-        input, select { width: 100%; padding: 8px 10px; background: #1a1a2e; color: #e2e8f0; border: 1px solid #2d2d44; border-radius: 8px; font-size: 12px; outline: none; }
-        input:focus, select:focus { border-color: #06b6d4; }
-        input[type="color"] { height: 36px; padding: 2px 4px; cursor: pointer; }
-        label { font-size: 10px; color: #64748b; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 4px; display: block; }
-        .hint { font-size: 10px; color: #475569; margin-top: 4px; font-style: italic; }
-        .stitle { font-size: 11px; font-weight: 800; color: #06b6d4; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 10px; }
-        .group { background: #12121f; border-radius: 10px; padding: 12px; margin-bottom: 10px; border: 1px solid #1e1e32; }
-        .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
-        .tab-bar { display: flex; gap: 8px; margin-bottom: 14px; }
-        .tab { padding: 8px 14px; border-radius: 8px; cursor: pointer; border: none; font-size: 12px; font-weight: 700; }
-        .p-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
-        .p-tab { padding: 6px 12px; border-radius: 20px; font-size: 11px; font-weight: 700; cursor: pointer; border: 1px solid; }
-        .s-card { background: #12121f; border-radius: 10px; border-left: 3px solid; margin-bottom: 8px; overflow: hidden; }
-        .s-hdr { padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
-        .s-hdr-l { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; }
-        .s-body { padding: 12px; border-top: 1px solid #1e1e32; }
-        .del-btn { background: #7f1d1d; color: #fca5a5; padding: 4px 9px; border-radius: 6px; border: none; cursor: pointer; font-size: 11px; font-weight: 700; }
-        .add-btn { width: 100%; padding: 10px; background: #0c4a6e; color: #38bdf8; border: 1px dashed #0369a1; border-radius: 8px; cursor: pointer; font-weight: 700; font-size: 12px; }
-        .badge { font-size: 10px; padding: 2px 7px; border-radius: 10px; font-weight: 700; }
-        .av-preview {
-          width: 52px; height: 52px; border-radius: 50%; overflow: hidden;
-          background: #1e2d3d; border: 2px solid #06b6d4;
-          display: flex; align-items: center; justify-content: center;
-          font-size: 20px; font-weight: 800; color: #06b6d4; flex-shrink: 0;
-        }
-        .av-preview img { width: 100%; height: 100%; object-fit: cover; }
-        .av-row { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-        .av-info { flex: 1; }
-      </style>
-
-      <div class="ed">
-
-        <div class="stitle">👥 Profils</div>
-        <div class="p-tabs">
-          ${this._config.people.map((person, i) => `
-            <div class="p-tab" id="sel-${i}"
-              style="background:${idx===i?'#06b6d4':'#1a1a2e'}; color:${idx===i?'#000':'#94a3b8'}; border-color:${idx===i?'#06b6d4':'#2d2d44'};">
-              ${idx===i?'✓ ':''}${(person.name||'Personne '+(i+1)).substring(0,12)}
-            </div>
-          `).join('')}
-          <div class="p-tab" id="add-p" style="background:#0a2a1a; color:#10b981; border-color:#10b981;">+ Nouveau</div>
-        </div>
-
-        <div class="tab-bar">
-          <button class="tab" id="t-profil"
-            style="background:${this._tab==='profil'?'#06b6d4':'#2a2a3e'}; color:${this._tab==='profil'?'#000':'#94a3b8'};">
-            👤 Profil & Poids
-          </button>
-          <button class="tab" id="t-capteurs"
-            style="background:${this._tab==='capteurs'?'#06b6d4':'#2a2a3e'}; color:${this._tab==='capteurs'?'#000':'#94a3b8'};">
-            📊 Capteurs (${(p.sensors||[]).length})
-          </button>
-        </div>
-
-        ${this._tab === 'profil' ? `
-
-          <div class="group">
-            <div class="stitle">🖼 Photo de profil</div>
-            <div class="av-row">
-              <div class="av-preview" id="av-prev">
-                ${p.image ? `<img src="${p.image}" alt="">` : (p.name||'?')[0].toUpperCase()}
-              </div>
-              <div class="av-info">
-                <label>URL de la photo</label>
-                <input type="text" data-f="image" id="img-url-input" value="${p.image||''}" placeholder="https://exemple.com/photo.jpg">
-                <div class="hint">Coller l'adresse web d'une image • L'avatar se met à jour en direct</div>
-              </div>
-            </div>
-            <label>Nom affiché sur la carte</label>
-            <input type="text" data-f="name" value="${p.name||''}">
-          </div>
-
-          <div class="group">
-            <div class="stitle">⚖ Suivi du poids</div>
-            <label>Entité Home Assistant (capteur de poids)</label>
-            <input type="text" data-f="weight_entity" value="${p.weight_entity||''}" placeholder="sensor.withings_weight">
-            <div class="hint">L'état de cette entité doit contenir la valeur en kg</div>
-            <div class="row2">
-              <div>
-                <label>Poids de départ (kg)</label>
-                <input type="number" data-f="start" value="${p.start||80}" step="0.1">
-              </div>
-              <div>
-                <label>Objectif (kg)</label>
-                <input type="number" data-f="ideal" value="${p.ideal||75}" step="0.1">
-              </div>
-            </div>
-            <div class="hint" style="margin-top:6px;">La barre de progression se calcule automatiquement entre ces deux valeurs</div>
-          </div>
-
-          ${this._config.people.length > 1
-            ? `<button style="width:100%; padding:9px; background:#7f1d1d; color:#fca5a5; border:none; border-radius:8px; cursor:pointer; font-weight:700;" id="del-p">🗑 Supprimer ce profil</button>`
-            : ''}
-
-        ` : `
-
-          <div class="group" style="padding:9px 12px;">
-            <div style="font-size:11px; color:#94a3b8; line-height:1.6;">
-              Les capteurs se placent <strong style="color:#06b6d4;">automatiquement</strong> dans la bonne section selon la catégorie choisie. Pas de position manuelle !
-            </div>
-          </div>
-
-          ${(p.sensors||[]).length === 0 ? `
-            <div style="text-align:center; padding:24px; color:#475569;">
-              <div style="font-size:32px; margin-bottom:8px;">📭</div>
-              <div style="font-size:12px;">Aucun capteur configuré.<br>Cliquez sur + pour en ajouter.</div>
-            </div>
-          ` : ''}
-
-          ${(p.sensors||[]).map((s, i) => {
-            const cat = CAT[s.cat||'forme'];
-            const isOpen = this._expandedSensor === i;
-            return `
-              <div class="s-card" style="border-color:${s.col||cat.color};">
-                <div class="s-hdr" id="s-tgl-${i}">
-                  <div class="s-hdr-l">
-                    <span style="color:${s.col||cat.color}; font-size:14px;">●</span>
-                    <span>${s.name || 'Capteur '+(i+1)}</span>
-                    <span class="badge" style="background:${cat.color}22; color:${cat.color};">${cat.label.replace(/^.\s/,'')}</span>
-                  </div>
-                  <div style="display:flex; gap:6px; align-items:center;">
-                    <button class="del-btn del-s" data-idx="${i}">✕ Supprimer</button>
-                    <span style="color:#64748b; font-size:12px;">${isOpen?'▲':'▼'}</span>
-                  </div>
-                </div>
-                ${isOpen ? `
-                  <div class="s-body">
-                    <div class="row2">
-                      <div><label>Nom affiché</label><input type="text" data-idx="${i}" data-f="name" value="${s.name||''}"></div>
-                      <div><label>Unité (bpm, %, kg…)</label><input type="text" data-idx="${i}" data-f="unit" value="${s.unit||''}"></div>
-                    </div>
-                    <div style="margin-top:8px;">
-                      <label>Entité Home Assistant</label>
-                      <input type="text" data-idx="${i}" data-f="entity" value="${s.entity||''}" placeholder="sensor.mon_capteur">
-                    </div>
-                    <div class="row2">
-                      <div><label>Icône (mdi:…)</label><input type="text" data-idx="${i}" data-f="icon" value="${s.icon||'mdi:heart'}"></div>
-                      <div><label>Couleur</label><input type="color" data-idx="${i}" data-f="col" value="${s.col||cat.color}"></div>
-                    </div>
-                    <div style="margin-top:8px;">
-                      <label>Section où apparaît ce capteur</label>
-                      <select data-idx="${i}" data-f="cat">
-                        ${Object.entries(CAT).map(([k,v]) => `
-                          <option value="${k}" ${(s.cat||'forme')===k?'selected':''}>${v.label}</option>
-                        `).join('')}
-                      </select>
-                    </div>
-                  </div>
-                ` : ''}
-              </div>
-            `;
-          }).join('')}
-
-          <button class="add-btn" id="add-s">+ Ajouter un capteur</button>
-        `}
-      </div>
-    `;
-
-    this._attach();
+  set hass(hass) {
+    this._hass = hass;
+    this._forms.forEach((f) => { f.hass = hass; });
   }
 
-  _attach() {
-    const idx = this._config.current_person_idx || 0;
+  get _person() { return this._config.people[this._idx]; }
 
-    this._config.people.forEach((_, i) => {
-      const el = this.querySelector(`#sel-${i}`);
-      if (el) el.onclick = () => { this._config.current_person_idx = i; this._expandedSensor = null; this._fire(); };
-    });
-
-    const addP = this.querySelector('#add-p');
-    if (addP) addP.onclick = () => {
-      this._config.people.push({ name: 'Nouveau', sensors: [], start: 80, ideal: 75, image: '' });
-      this._config.current_person_idx = this._config.people.length - 1;
-      this._fire();
-    };
-
-    const delP = this.querySelector('#del-p');
-    if (delP) delP.onclick = () => {
-      if (this._config.people.length > 1) {
-        this._config.people.splice(idx, 1);
-        this._config.current_person_idx = 0;
-        this._fire();
-      }
-    };
-
-    this.querySelector('#t-profil').onclick = () => { this._tab = 'profil'; this.render(); };
-    this.querySelector('#t-capteurs').onclick = () => { this._tab = 'capteurs'; this.render(); };
-
-    this.querySelectorAll('input, select').forEach(el => {
-      el.oninput = el.onchange = (e) => {
-        const p = this._p;
-        const v = e.target.value;
-        if (el.dataset.idx !== undefined) {
-          p.sensors[parseInt(el.dataset.idx)][el.dataset.f] = v;
-        } else {
-          p[el.dataset.f] = v;
-        }
-        // Aperçu avatar en direct lors de la saisie de l'URL
-        if (el.dataset.f === 'image') {
-          const av = this.querySelector('#av-prev');
-          if (av) av.innerHTML = v ? `<img src="${v}" alt="" style="width:100%;height:100%;object-fit:cover;">` : (p.name||'?')[0].toUpperCase();
-        }
-        this._fire();
-      };
-    });
-
-    const addS = this.querySelector('#add-s');
-    if (addS) addS.onclick = () => {
-      const p = this._p;
-      if (!p.sensors) p.sensors = [];
-      p.sensors.push({ name: 'Nouveau capteur', entity: '', cat: 'forme', icon: 'mdi:heart', col: '#06b6d4', unit: '' });
-      this._expandedSensor = p.sensors.length - 1;
-      this._fire();
-    };
-
-    this.querySelectorAll('.del-s').forEach(b => {
-      b.onclick = (e) => {
-        e.stopPropagation();
-        this._p.sensors.splice(parseInt(b.dataset.idx), 1);
-        this._expandedSensor = null;
-        this._fire();
-      };
-    });
-
-    (this._p.sensors || []).forEach((_, i) => {
-      const tgl = this.querySelector(`#s-tgl-${i}`);
-      if (tgl) tgl.onclick = (e) => {
-        if (e.target.classList.contains('del-s') || e.target.classList.contains('del-btn')) return;
-        this._expandedSensor = this._expandedSensor === i ? null : i;
-        this.render();
-      };
-    });
+  _changed(rebuild = false) {
+    this.dispatchEvent(new CustomEvent('config-changed', {
+      detail: { config: JSON.parse(JSON.stringify(this._config)) }, bubbles: true, composed: true,
+    }));
+    if (rebuild) this._render();
   }
 
-  _fire() {
-    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }));
-    this.render();
+  _form(parent, schema, data, onChange) {
+    const form = document.createElement('ha-form');
+    form.hass = this._hass;
+    form.schema = schema;
+    form.data = data;
+    form.computeLabel = (s) => LABELS[s.name] || s.name;
+    form.computeHelper = (s) => HELPERS[s.name];
+    form.addEventListener('value-changed', (e) => {
+      e.stopPropagation();
+      form.data = e.detail.value;
+      onChange({ ...e.detail.value });
+      this._changed();
+    });
+    parent.append(form);
+    this._forms.push(form);
+  }
+
+  _button(parent, text, onClick, props = {}) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = text;
+    const { label, pressed, expanded, ...rest } = props;
+    if (label) { button.setAttribute('aria-label', label); button.title = label; }
+    if (pressed !== undefined) button.setAttribute('aria-pressed', pressed);
+    if (expanded !== undefined) button.setAttribute('aria-expanded', expanded);
+    Object.assign(button, rest);
+    button.addEventListener('click', onClick);
+    parent.append(button);
+    return button;
+  }
+
+  _add(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text) el.textContent = text;
+    this.shadowRoot.append(el);
+    return el;
+  }
+
+  _render() {
+    this._forms = [];
+    this.shadowRoot.innerHTML = `<style>${EDITOR_STYLE}</style>`;
+    const { people } = this._config;
+    const person = this._person;
+    const label = (p, i) => p.name || `Profil ${i + 1}`;
+
+    this._add('h3', '', '👥 Profils');
+    const bar = this._add('div', 'bar');
+    const tabs = people.map((p, i) => this._button(bar, label(p, i), () => {
+      this._idx = i; this._open = -1; this._render();
+    }, { pressed: i === this._idx }));
+    this._button(bar, '+ Ajouter', () => {
+      people.push({ name: 'Nouveau', weight_entity: '', start: 80, ideal: 75, image: '', sensors: [] });
+      this._idx = people.length - 1; this._open = -1;
+      this._changed(true);
+    });
+
+    const root = this.shadowRoot;
+    const number = { number: { mode: 'box', min: 0, max: 700, step: 0.1 } };
+    const { sensors: _ignored, ...personData } = person;
+    ['start', 'ideal'].forEach((k) => { personData[k] = toNumber(personData[k]) ?? undefined; });
+    this._form(root, [
+      { name: 'name', selector: { text: {} } },
+      { name: 'image', selector: { text: {} } },
+      { name: 'weight_entity', selector: { entity: { filter: { domain: ['sensor', 'input_number', 'number'] } } } },
+      { name: '', type: 'grid', schema: [{ name: 'start', selector: number }, { name: 'ideal', selector: number }] },
+    ], personData, (value) => {
+      people[this._idx] = { ...value, sensors: this._person.sensors };
+      tabs[this._idx].textContent = label(value, this._idx);
+    });
+
+    this._add('h3', '', `📊 Capteurs (${person.sensors.length})`);
+    if (!person.sensors.length) this._add('p', 'none', 'Aucun capteur pour ce profil.');
+    person.sensors.forEach((_, i) => this._renderSensor(i));
+    this._button(root, '+ Ajouter un capteur', () => {
+      this._person.sensors.push({ entity: '', name: '', cat: DEFAULT_CATEGORY });
+      this._open = this._person.sensors.length - 1;
+      this._changed(true);
+    }, { className: 'wide' });
+
+    this._add('h3', '', '⚙️ Carte');
+    const { title, height, current_person_idx: current } = this._config;
+    this._form(root, [
+      ...(people.length > 1 ? [{
+        name: 'current_person_idx',
+        selector: { select: { mode: 'dropdown', options: people.map((p, i) => ({ value: String(i), label: label(p, i) })) } },
+      }] : []),
+      { name: 'title', selector: { text: {} } },
+      { name: 'height', selector: { text: {} } },
+    ], { title, height: height === undefined ? undefined : String(height), current_person_idx: String(current) }, (value) => {
+      this._config.current_person_idx = Number(value.current_person_idx) || 0;
+      ['title', 'height'].forEach((k) => {
+        if (value[k]) this._config[k] = value[k]; else delete this._config[k];
+      });
+    });
+
+    if (people.length > 1) {
+      this._add('h3', '', '🗑️ Suppression');
+      this._button(root, `Supprimer le profil « ${label(person, this._idx)} »`, () => {
+        const removed = this._idx;
+        people.splice(removed, 1);
+        if (this._config.current_person_idx > removed) this._config.current_person_idx -= 1;
+        this._config.current_person_idx = Math.min(this._config.current_person_idx, people.length - 1);
+        this._idx = Math.min(removed, people.length - 1);
+        this._open = -1;
+        this._changed(true);
+      }, { className: 'wide danger' });
+    }
+  }
+
+  _renderSensor(i) {
+    const { sensors } = this._person;
+    const open = this._open === i;
+    const box = this._add('div', 'sensor');
+    const head = document.createElement('div');
+    head.className = 'head';
+    box.append(head);
+
+    const toggle = this._button(head, '', () => {
+      this._open = open ? -1 : i;
+      this._render();
+    }, { className: 'toggle', expanded: open });
+    const describe = () => {
+      const s = this._person.sensors[i];
+      const small = document.createElement('small');
+      small.textContent = `${categoryOf(s.cat).label} · ${s.entity || 'capteur à choisir'}`;
+      toggle.replaceChildren(`${open ? '▾' : '▸'} ${s.name || s.entity || `Capteur ${i + 1}`}`, small);
+    };
+    describe();
+
+    const move = (delta) => {
+      sensors.splice(i + delta, 0, sensors.splice(i, 1)[0]);
+      if (open) this._open = i + delta; else this._open = -1;
+      this._changed(true);
+    };
+    this._button(head, '↑', () => move(-1), { label: 'Monter', disabled: i === 0 });
+    this._button(head, '↓', () => move(1), { label: 'Descendre', disabled: i === sensors.length - 1 });
+    this._button(head, '✕', () => {
+      sensors.splice(i, 1);
+      this._open = -1;
+      this._changed(true);
+    }, { label: 'Supprimer ce capteur', className: 'danger' });
+
+    if (!open) return;
+    const sensor = sensors[i];
+    const options = [...new Set([...Object.keys(CATEGORIES), sensor.cat])]
+      .map((k) => ({ value: k, label: categoryOf(k).label }));
+    this._form(box, [
+      { name: 'entity', selector: { entity: {} } },
+      { name: 'name', selector: { text: {} } },
+      { name: 'cat', selector: { select: { mode: 'dropdown', options } } },
+      { name: '', type: 'grid', schema: [
+        { name: 'unit', selector: { text: {} } },
+        { name: 'decimals', selector: { number: { mode: 'box', min: 0, max: 6, step: 1 } } },
+        { name: 'icon', selector: { icon: {} } },
+        { name: 'col', selector: { color_rgb: {} } },
+      ] },
+    ], { ...sensor, col: hexToRgb(sensor.col) }, (value) => {
+      const next = { ...value, cat: value.cat || DEFAULT_CATEGORY };
+      if (Array.isArray(next.col)) next.col = rgbToHex(next.col);
+      else if (sensor.col && !hexToRgb(sensor.col)) next.col = sensor.col; // couleur CSS nommée : conservée
+      else delete next.col;
+      this._person.sensors[i] = next;
+      describe();
+    });
   }
 }
 
-customElements.define('health-dashboard-card', HealthDashboardCard);
-customElements.define('health-dashboard-card-editor', HealthDashboardCardEditor);
+/* ------------------------------------------------------------------ */
+/*  Enregistrement                                                     */
+/* ------------------------------------------------------------------ */
 
-window.customCards = window.customCards || [];
-window.customCards.push({
-  type: 'health-dashboard-card',
-  name: 'Health Dashboard V6.1',
-  description: '500px fixe | Avatar photo cliquable | Capteurs auto-positionnés'
-});
+if (!customElements.get('health-dashboard-card')) {
+  customElements.define('health-dashboard-card', HealthDashboardCard);
+  customElements.define('health-dashboard-card-editor', HealthDashboardCardEditor);
+
+  window.customCards = window.customCards || [];
+  window.customCards.push({
+    type: 'health-dashboard-card',
+    name: 'Health Dashboard Card',
+    description: 'Santé, forme, sommeil et poids de plusieurs personnes',
+    preview: true,
+    documentationURL: 'https://github.com/xez7082/health-dashboard-card',
+  });
+  console.info(`%c HEALTH-DASHBOARD-CARD %c v${VERSION} `, 'background:#22d3ee;color:#06121f;font-weight:700', 'background:#0d1321;color:#fff');
+}
