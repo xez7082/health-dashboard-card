@@ -9,8 +9,7 @@
 *Anciennement « Health Dashboard Card ».*
 
 [![HACS](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![Version](https://img.shields.io/github/v/release/xez7082/health-dashboard-card)](https://github.com/xez7082/health-dashboard-card/releases)
-[![Licence](https://img.shields.io/github/license/xez7082/health-dashboard-card)](LICENSE)
+[![Licence](https://img.shields.io/badge/Licence-MIT-green)](LICENSE)
 
 Une carte **Home Assistant** pour suivre la santé, la forme, le sommeil, la nutrition et le poids d'une ou plusieurs personnes.
 
